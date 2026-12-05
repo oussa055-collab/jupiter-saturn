@@ -1,0 +1,60 @@
+name: Build APK from zip
+on:
+  push:
+    paths: ['*.zip', 'icon.*', 'jupiter.*', 'saturn.*', '.github/workflows/build.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          ZIP=$(ls *.zip | head -n 1)
+          echo "Using $ZIP"
+          mkdir tmp_unzip
+          unzip -q "$ZIP" -d tmp_unzip
+          P=$(find tmp_unzip -name pubspec.yaml | head -n 1)
+          mv "$(dirname "$P")" app_src
+          mkdir -p app_src/assets
+
+      - name: Add images from repo root (optional)
+        run: |
+          sudo apt-get install -y imagemagick >/dev/null
+          if [ -f icon.png ]; then cp icon.png app_src/assets/icon.png
+          elif [ -f icon.jpg ] || [ -f icon.jpeg ]; then
+            convert icon.j* -resize 1024x1024^ -gravity center -extent 1024x1024 app_src/assets/icon.png
+          fi
+          for n in jupiter saturn; do
+            for e in jpg jpeg png; do
+              [ -f $n.$e ] && cp $n.$e app_src/assets/$n.jpg-src && convert $n.$e app_src/assets/$n.jpg
+            done
+          done
+          rm -f app_src/assets/*.jpg-src
+          ls app_src/assets
+
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: subosito/flutter-action@v2
+        with: {channel: stable}
+
+      - name: Prepare Android project
+        working-directory: app_src
+        run: |
+          flutter create --platforms=android --project-name jupiter_saturn .
+          flutter pub get
+
+      - name: App icon
+        working-directory: app_src
+        run: |
+          if [ -f assets/icon.png ]; then dart run flutter_launcher_icons; else echo "No icon, skipped"; fi
+
+      - name: Build APK
+        working-directory: app_src
+        run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: app_src/build/app/outputs/flutter-apk/app-release.apk
